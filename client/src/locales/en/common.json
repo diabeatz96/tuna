@@ -7,6 +7,12 @@
   "side": {
     "settings": "Settings"
   },
+  "sheet": {
+    "people": "Here now · {{count}}",
+    "room": "Room",
+    "more": "More",
+    "language": "Language"
+  },
   "connect": {
     "login_title": "Please Log In",
     "invitation_title": "You have been invited to this room",

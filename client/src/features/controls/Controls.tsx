@@ -175,7 +175,7 @@ export function Controls() {
           {/* a phone's volume is its buttons; mute stays */}
           <input
             type="range"
-            className="slider phone:hidden h-5 w-[150px]"
+            className="slider phone:hidden short:hidden h-5 w-[150px]"
             min="0"
             max="100"
             aria-label="Volume"

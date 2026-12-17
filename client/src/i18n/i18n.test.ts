@@ -142,6 +142,7 @@ test('every language has the three files, en every key, the others all but the k
     'bingo.',
     'media.',
     'party.',
+    'sheet.',
     'connection.replaced',
     'chat:history',
   ]

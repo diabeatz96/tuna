@@ -55,7 +55,7 @@ export function RoomControls() {
       )}
       <IconButton
         label={t('media.back', { s: SKIP })}
-        className={cn(button, 'phone:hidden')}
+        className={cn(button, 'max-[380px]:hidden')}
         aria-disabled={!allowed}
         onClick={() => allowed && control(neko, 'seek', -SKIP)}
       >
@@ -72,14 +72,14 @@ export function RoomControls() {
       </IconButton>
       <IconButton
         label={t('media.forward', { s: SKIP })}
-        className={cn(button, 'phone:hidden')}
+        className={cn(button, 'max-[380px]:hidden')}
         aria-disabled={!allowed}
         onClick={() => allowed && control(neko, 'seek', SKIP)}
       >
         <FastForwardIcon className="size-5" />
       </IconButton>
       <span
-        className="phone:hidden ml-1 text-[11px] whitespace-nowrap text-text-muted tabular-nums"
+        className="phone:hidden short:hidden ml-1 text-[11px] whitespace-nowrap text-text-muted tabular-nums"
         data-testid="room-time"
       >
         {clock(pos)}

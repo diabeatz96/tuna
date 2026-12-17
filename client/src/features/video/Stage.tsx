@@ -40,6 +40,10 @@ import { usePip } from './usePip'
 // the play / unmute button covering the video
 const overlayClasses =
   'absolute inset-0 flex cursor-pointer items-center justify-center overflow-hidden rounded-none bg-black/20'
+// the buttons over the picture on a phone (upright or on its side): a row in the corner, smaller,
+// darker and blurred so they read over any picture
+const overlayRow =
+  'phone:right-2 phone:flex phone:gap-1.5 short:right-2 short:flex short:gap-1.5 phone:[&>li]:mb-0 short:[&>li]:mb-0 phone:[&_button]:bg-black/50 phone:[&_button]:text-white/85 phone:[&_button]:backdrop-blur-sm short:[&_button]:bg-black/50 short:[&_button]:text-white/85'
 
 export function Stage({
   hideControls,
@@ -144,7 +148,7 @@ export function Stage({
               data-testid="player-overlay"
               onClick={() => (client.unmute(), client.play().catch(() => {}))}
             >
-              <PlayCircleIcon className="size-[120px]" />
+              <PlayCircleIcon className="phone:size-16 short:size-20 size-[120px]" />
             </IconButton>
           ) : (
             // only for the mute that autoplay forced; a user who muted on purpose keeps the desktop
@@ -157,13 +161,14 @@ export function Stage({
                 data-testid="player-overlay"
                 onClick={() => client.unmute()}
               >
-                <SpeakerHighIcon className="size-[120px]" />
+                <SpeakerHighIcon className="phone:size-16 short:size-20 size-[120px]" />
               </IconButton>
             )
           )}
         </div>
+        {/* on a phone a row of small translucent buttons in the corner, not a column down the picture */}
         {!fullscreen && !hideControls && (
-          <ul className="absolute top-[15px] right-5">
+          <ul className={cn('absolute top-[15px] right-5', overlayRow, 'phone:top-2 short:top-2')}>
             <li className="mb-2.5 last:mb-0">
               <IconButton variant="video" label="Fullscreen" onClick={requestFullscreen}>
                 <ArrowsOutIcon className="size-4" />
@@ -224,7 +229,7 @@ export function Stage({
           </ul>
         )}
         {!fullscreen && !hideControls && (
-          <ul className="absolute right-5 bottom-[15px]">
+          <ul className={cn('absolute right-5 bottom-[15px]', overlayRow, 'phone:bottom-2 short:bottom-2')}>
             {hosting && !canReadClipboard && (
               <li className="mb-2.5 last:mb-0">
                 {/* modal: the overlay takes the keyboard focus when the mouse enters the video,

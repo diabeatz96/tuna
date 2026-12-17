@@ -154,6 +154,25 @@
       opacity: 0;
     }
   }
+  /* a bottom sheet sliding up, its backdrop fading in (the phone's room menu) */
+  --animate-sheet: sheet 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  @keyframes sheet {
+    0% {
+      transform: translateY(100%);
+    }
+    100% {
+      transform: translateY(0);
+    }
+  }
+  --animate-fade: fade 0.2s ease-out;
+  @keyframes fade {
+    0% {
+      opacity: 0;
+    }
+    100% {
+      opacity: 1;
+    }
+  }
   /* the unread badge on the side panel toggle */
   --animate-badge: badge 2s infinite;
   @keyframes badge {

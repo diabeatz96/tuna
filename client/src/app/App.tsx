@@ -6,6 +6,7 @@ import { useNeko } from '@/state/provider'
 import { useSlot } from '@/plugins'
 import { WebRTCTransport } from '@m1k1o/neko'
 import { cn } from '@/lib/utils'
+import { PHONE_PORTRAIT, useMedia } from '@/lib/useMedia'
 import logo from '@/assets/images/logo.svg'
 import { Dialog } from '@/components/Dialog'
 import { Toaster } from '@/components/ui/sonner'
@@ -32,6 +33,8 @@ export function App() {
   )
   const memberMenu = useSlot('member.menu')
   const overlays = useSlot('video.overlay')
+  // an upright phone is chat-first: the side panel is always open under the video
+  const upright = useMedia(PHONE_PORTRAIT)
 
   if (!WebRTCTransport.supported()) {
     return (
@@ -49,30 +52,31 @@ export function App() {
     )
   }
 
-  const expanded = !videoOnly && side
+  const expanded = !videoOnly && (side || upright)
   return (
     // every icon filled, as in the v2 client (phosphor defaults to the outline `regular` weight)
     <IconContext.Provider value={{ weight: 'fill' }}>
       {/* dvh, not vh: a phone's browser bars come and go and the on-screen keyboard resizes it.
-          A phone upright with the side panel open is one screen without scrolling: the header,
-          the video at 16:9 and the room bar, then the side panel takes what is left */}
+          A phone upright is one screen without scrolling: the header, the video at 16:9 and the
+          room bar, then the side panel takes what is left. A phone on its side is one screen too,
+          without the header: the video and the room bar, and the side panel beside them */}
       <div
         id="neko"
         className={cn(
-          'tablet:relative tablet:max-h-none tablet:flex-col absolute inset-0 flex max-h-dvh max-w-[100vw]',
+          'tablet:relative tablet:max-h-none tablet:flex-col short:absolute short:max-h-dvh short:flex-row short:overflow-hidden absolute inset-0 flex max-h-dvh max-w-[100vw]',
           expanded && 'phone:portrait:h-dvh phone:portrait:overflow-hidden',
         )}
       >
         <main
           className={cn(
-            'phone:min-w-0 flex min-w-[360px] max-w-full grow flex-col overflow-auto',
+            'phone:min-w-0 short:min-w-0 short:h-dvh flex min-w-[360px] max-w-full grow flex-col overflow-auto',
             expanded
               ? 'tablet:portrait:h-[40dvh] tablet:landscape:h-dvh phone:portrait:h-auto phone:portrait:shrink-0 phone:portrait:grow-0'
               : 'tablet:h-dvh',
           )}
         >
           {!videoOnly && (
-            <div className="flex h-menu shrink-0 bg-background-tertiary" data-testid="header">
+            <div className="short:hidden flex h-menu shrink-0 bg-background-tertiary" data-testid="header">
               <Header />
             </div>
           )}
