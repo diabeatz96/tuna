@@ -26,6 +26,12 @@ export class WebRTCTransport implements StreamTransport {
     video: { playable: false, playing: false, volume: 1, muted: false, mutedByAutoplay: false },
   }
   private video: HTMLVideoElement | null = null
+  // the sound plays from an <audio> element of its own and the picture stays muted: a muted video
+  // may always start, and phone browsers play a stream's sound more reliably from an audio element
+  // than from a video that started muted
+  private audio: HTMLAudioElement | null = null
+  // while the browser refuses the sound: what stops waiting for the first tap, click or key
+  private offGesture: (() => void) | null = null
   private session: SessionInfo | null = null
   private unsubs: (() => void)[] = []
   private pc: RTCPeerConnection | null = null
@@ -84,9 +90,10 @@ export class WebRTCTransport implements StreamTransport {
     this.session = null
     this.closePeer()
     this.failures = 0
-    if (this.video) {
-      this.video.pause()
-      this.video.srcObject = null
+    for (const el of [this.video, this.audio]) {
+      if (!el) continue
+      el.pause()
+      el.srcObject = null
     }
     this.state.video.playable = false
     this.setStatus('disconnected')
@@ -167,9 +174,14 @@ export class WebRTCTransport implements StreamTransport {
   private onTrack({ track, streams, receiver }: RTCTrackEvent) {
     // ask the browser for the smallest jitter buffer: interactive desktop, not a movie
     if ('jitterBufferTarget' in receiver) (receiver as any).jitterBufferTarget = 0
+    // a replaced peer keeps playing; starting (autoplay, after a socket loss) is the client's call
+    if (track.kind === 'audio' && this.audio) {
+      this.audio.srcObject = new MediaStream([track])
+      if (this.state.video.playing) this.playAudio().catch(() => {})
+      return
+    }
     if (track.kind !== 'video' || !this.video) return
     this.video.srcObject = streams[0]
-    // a replaced peer keeps playing; starting (autoplay, after a socket loss) is the client's call
     if (this.state.video.playing) this.play().catch(() => {})
   }
 
@@ -188,64 +200,98 @@ export class WebRTCTransport implements StreamTransport {
   // the element
   /////////////////////////////
 
+  // the picture (a muted <video>, whose playback is the state's) and the sound (an <audio>, whose
+  // mute and volume are the state's)
   attach(container: HTMLElement) {
-    this.video?.remove() // a second attach replaces the element
+    this.video?.remove() // a second attach replaces the elements
+    this.audio?.remove()
     const video = (this.video = document.createElement('video'))
     video.playsInline = true
+    video.muted = true
     video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:transparent'
+    const audio = (this.audio = document.createElement('audio'))
     const v = this.state.video
     const sync = () => this.emitState()
     video.addEventListener('canplaythrough', () => ((v.playable = true), sync()))
     video.addEventListener('playing', () => ((v.playing = true), sync()))
     video.addEventListener('pause', () => ((v.playing = false), sync()))
     video.addEventListener('emptied', () => ((v.playable = v.playing = false), sync()))
-    video.addEventListener('volumechange', () => ((v.muted = video.muted), (v.volume = video.volume), sync()))
     video.addEventListener('resize', () => {
       this.state.size = { width: video.videoWidth, height: video.videoHeight }
       sync()
     })
-    v.muted = video.muted
-    v.volume = video.volume
-    container.append(video)
+    audio.addEventListener('volumechange', () => ((v.muted = audio.muted), (v.volume = audio.volume), sync()))
+    v.muted = audio.muted
+    v.volume = audio.volume
+    container.append(video, audio)
     this.emitState()
     return () => {
       video.remove()
+      audio.remove()
       if (this.video === video) this.video = null
+      if (this.audio === audio) this.audio = null
     }
   }
 
   setPlaying(on: boolean) {
     if (on) return this.play()
     this.video?.pause()
+    this.audio?.pause()
     return Promise.resolve()
   }
 
   setVolume(volume: number) {
-    if (this.video) this.video.volume = volume
+    if (this.audio) this.audio.volume = volume
   }
 
   setMuted(on: boolean) {
-    if (this.video) this.video.muted = on
-    if (!on) {
-      this.state.video.mutedByAutoplay = false
-      this.emitState()
-    }
+    const audio = this.audio
+    if (audio) audio.muted = on
+    if (on) return
+    this.offGesture?.()
+    this.state.video.mutedByAutoplay = false
+    this.emitState()
+    // inside the tap or click that unmuted: start the sound again, which a phone may have held
+    // back; refused after all (no gesture), it waits for one muted, as at the start
+    if (audio?.srcObject && this.state.video.playing)
+      audio.play().catch((err) => (err as DOMException).name === 'NotAllowedError' && this.holdSound())
   }
 
   private async play() {
     const video = this.video
     if (!video) return
+    await video.play() // muted: browsers let it start
+    await this.playAudio()
+  }
+
+  // the sound, once its track is there: refused until the user interacts (autoplay with sound), it
+  // plays muted and unmutes on the first tap, touch, click or key press anywhere
+  private async playAudio() {
+    const audio = this.audio
+    if (!audio?.srcObject) return
     try {
-      await video.play()
+      await audio.play()
     } catch (err) {
-      if (video.muted || (err as DOMException).name !== 'NotAllowedError') throw err
-      // autoplay with sound is blocked until the user interacts: play muted,
-      // unmute on the first click anywhere
-      video.muted = true
-      this.state.video.mutedByAutoplay = true
-      this.emitState()
-      await video.play()
-      document.addEventListener('click', () => this.setMuted(false), { once: true })
+      if (audio.muted || (err as DOMException).name !== 'NotAllowedError') throw err
+      this.holdSound()
+      await audio.play()
+    }
+  }
+
+  // the browser refused the sound: muted (video.mutedByAutoplay) until the user interacts
+  private holdSound() {
+    if (this.audio) this.audio.muted = true
+    this.state.video.mutedByAutoplay = true
+    this.emitState()
+    if (this.offGesture) return
+    // a tap on the picture may never become a click (the remote desktop's input takes it), so a
+    // touch, a pointer release or a key does it too; capturing, before anything stops them
+    const gestures = ['pointerup', 'touchend', 'click', 'keydown'] as const
+    const unmute = () => this.setMuted(false)
+    for (const g of gestures) document.addEventListener(g, unmute, true)
+    this.offGesture = () => {
+      for (const g of gestures) document.removeEventListener(g, unmute, true)
+      this.offGesture = null
     }
   }
 

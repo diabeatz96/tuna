@@ -153,8 +153,16 @@ export const documentListeners: Record<string, ((e: any) => void)[]> = {}
 g.document = {
   createElement: (tag: string) => new FakeElement(tag),
   addEventListener: (ev: string, fn: (e: any) => void) => (documentListeners[ev] ??= []).push(fn),
-  removeEventListener() {},
+  removeEventListener: (ev: string, fn: (e: any) => void) =>
+    (documentListeners[ev] = (documentListeners[ev] ?? []).filter((f) => f !== fn)),
   hasFocus: () => true,
+}
+// a stream made of tracks, as the transport builds one for its <audio>
+g.MediaStream = class {
+  readonly tracks: unknown[]
+  constructor(tracks: unknown[] = []) {
+    this.tracks = tracks
+  }
 }
 
 // the clock: timers and Date are fake, setImmediate stays real so promise chains can be drained

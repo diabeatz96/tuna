@@ -43,8 +43,8 @@ const setup = () => {
   t.on('cursor.image', (i) => cursors.push(i))
   const container = new FakeElement('div')
   const detach = t.attach(container as any)
-  const video = container.children[0]
-  return { t, states, errors, cursors, container, video, detach, status: () => states.at(-1)?.status }
+  const [video, audio] = container.children
+  return { t, states, errors, cursors, container, video, audio, detach, status: () => states.at(-1)?.status }
 }
 const connected = async () => {
   const r = setup()
@@ -67,12 +67,14 @@ test('supported: a static check for RTCPeerConnection', () => {
   g.RTCPeerConnection = pc
 })
 
-test('attach: the <video> the client used to create, inside the container; the returned detach removes it', () => {
-  const { t, container, video, states, detach } = setup()
+test('attach: a muted <video> for the picture and an <audio> for the sound, inside the container; the returned detach removes them', () => {
+  const { t, container, video, audio, states, detach } = setup()
   assert.equal(t.kind, 'webrtc')
-  assert.equal(container.children.length, 1)
+  assert.equal(container.children.length, 2)
   assert.equal(video.tag, 'video')
+  assert.equal(audio.tag, 'audio')
   assert.equal(video.playsInline, true)
+  assert.equal(video.muted, true, 'the picture never has sound')
   assert.equal(video.style.cssText, 'position:absolute;inset:0;width:100%;height:100%;background:transparent')
   assert.equal(t.element, video)
   assert.deepEqual(states.at(-1), {
@@ -84,16 +86,16 @@ test('attach: the <video> the client used to create, inside the container; the r
   assert.deepEqual(container.children, [])
   assert.equal(t.element, null)
   t.attach(container as any) // and again
-  assert.equal(container.children.length, 1)
-  t.attach(container as any) // a second attach replaces the element
-  assert.equal(container.children.length, 1)
-  detach() // the first one's: long gone, and not the current element
-  assert.equal(container.children.length, 1)
+  assert.equal(container.children.length, 2)
+  t.attach(container as any) // a second attach replaces the elements
+  assert.equal(container.children.length, 2)
+  detach() // the first one's: long gone, and not the current elements
+  assert.equal(container.children.length, 2)
   assert.equal(t.element, container.children[0])
 })
 
-test('connect: signal/* over the session, the track on the element, state with status and size', async () => {
-  const { t, video, states, status } = setup()
+test('connect: signal/* over the session, the tracks on the elements, state with status and size', async () => {
+  const { t, video, audio, states, status } = setup()
   const { s, out, events, receive } = sessionInfo()
   await t.connect(s)
   assert.deepEqual(out, [{ event: 'signal/request', payload: { video: {}, audio: {} } }])
@@ -115,12 +117,14 @@ test('connect: signal/* over the session, the track on the element, state with s
   const stream = { id: 'stream' }
   const receiver: Record<string, unknown> = { jitterBufferTarget: 100 }
   pc.ontrack!({ track: { kind: 'audio' }, streams: [stream], receiver })
-  assert.equal(video.srcObject, null, 'the audio track rides on the video stream')
+  assert.equal(video.srcObject, null)
+  assert.deepEqual((audio.srcObject as { tracks: unknown[] }).tracks, [{ kind: 'audio' }], 'the sound on its own')
   pc.ontrack!({ track: { kind: 'video' }, streams: [stream], receiver })
   assert.equal(video.srcObject, stream)
   assert.equal(receiver.jitterBufferTarget, 0, 'the smallest jitter buffer')
   await settle()
   assert.equal(video.paused, true, 'starting playback is the client’s call (setPlaying)')
+  assert.equal(audio.paused, true)
 
   pc.transition('connected')
   assert.equal(status(), 'connected')
@@ -132,19 +136,29 @@ test('connect: signal/* over the session, the track on the element, state with s
   assert.equal(status(), 'connecting')
 })
 
-test('playback: a refused play starts muted, reports mutedByAutoplay and unmutes on the first click', async () => {
-  const { t, video, states } = setup()
+const GESTURES = ['pointerup', 'touchend', 'click', 'keydown']
+const blocked = () => Object.assign(new Error('blocked'), { name: 'NotAllowedError' })
+// a transport with both tracks, whose sound the browser refuses at the first play
+const refused = async () => {
+  const r = setup()
   const { s, receive } = sessionInfo()
-  await t.connect(s)
+  await r.t.connect(s)
   receive('signal/provide', { sdp: OFFER })
   await settle()
+  FakePeer.all[0].ontrack!({ track: { kind: 'audio' }, streams: [{}], receiver: {} })
   FakePeer.all[0].ontrack!({ track: { kind: 'video' }, streams: [{}], receiver: {} })
   await settle()
-  assert.equal(video.plays, 0)
-  video.playError = Object.assign(new Error('blocked'), { name: 'NotAllowedError' })
-  await t.setPlaying(true)
+  assert.deepEqual([r.video.plays, r.audio.plays], [0, 0])
+  r.audio.playError = blocked()
+  await r.t.setPlaying(true)
+  return r
+}
+
+test('playback: the muted picture always starts; refused sound plays muted until the first tap, touch, click or key', async () => {
+  const { t, video, audio, states } = await refused()
   assert.equal(video.paused, false)
-  assert.equal(video.muted, true)
+  assert.equal(video.muted, true, 'the picture never has sound')
+  assert.deepEqual([audio.paused, audio.muted], [false, true], 'the sound plays, muted')
   assert.deepEqual(states.at(-1)!.video, {
     playable: false,
     playing: true,
@@ -152,22 +166,42 @@ test('playback: a refused play starts muted, reports mutedByAutoplay and unmutes
     muted: true,
     mutedByAutoplay: true,
   })
-  documentListeners.click[0]({})
-  assert.equal(video.muted, false)
+  for (const g of GESTURES) assert.equal(documentListeners[g]?.length, 1, `${g} unmutes`)
+  // a tap on the picture that never becomes a click (the remote desktop's input took it)
+  const plays = audio.plays
+  documentListeners.touchend[0]({})
+  assert.equal(audio.muted, false)
+  assert.equal(audio.plays, plays + 1, 'the sound is started again inside the tap')
   assert.equal(states.at(-1)!.video.mutedByAutoplay, false)
+  for (const g of GESTURES) assert.equal(documentListeners[g].length, 0, `${g}: no longer waited for`)
 
   video.dispatch('canplaythrough')
   assert.equal(states.at(-1)!.video.playable, true)
   await t.setPlaying(false)
-  assert.equal(video.paused, true)
+  assert.deepEqual([video.paused, audio.paused], [true, true])
   assert.equal(states.at(-1)!.video.playing, false)
   t.setVolume(0.5)
   t.setMuted(true)
+  assert.deepEqual([audio.volume, audio.muted, video.muted], [0.5, true, true], 'volume and mute are the sound’s')
   assert.deepEqual([states.at(-1)!.video.volume, states.at(-1)!.video.muted], [0.5, true])
   video.playError = Object.assign(new Error('nope'), { name: 'AbortError' })
   await assert.rejects(t.setPlaying(true), /nope/, 'other failures are the caller’s')
-  video.playError = Object.assign(new Error('blocked'), { name: 'NotAllowedError' })
+  audio.playError = blocked()
   await assert.rejects(t.setPlaying(true), /blocked/, 'already muted: nothing more to try')
+})
+
+test('an unmute the browser still refuses (a key that is not a gesture): muted again, waiting for the next one', async () => {
+  const { audio, states } = await refused()
+  audio.playError = blocked()
+  documentListeners.keydown[0]({})
+  await settle()
+  assert.equal(audio.muted, true)
+  assert.equal(states.at(-1)!.video.mutedByAutoplay, true)
+  for (const g of GESTURES) assert.equal(documentListeners[g].length, 1, `${g} unmutes, again`)
+  documentListeners.click[0]({}) // a real one
+  await settle()
+  assert.deepEqual([audio.muted, audio.paused], [false, false])
+  assert.equal(states.at(-1)!.video.mutedByAutoplay, false)
 })
 
 test('no offer within OFFER_TIMEOUT_MS: "unavailable", the room without video', async () => {
@@ -225,10 +259,11 @@ test('input: a DataChannelInput bound to the channel the peer opens; cursor fram
   assert.equal(dc.frames.length, 1, 'nothing is sent on the old channel')
 })
 
-test('close: peer, timers, failure count, playback and the picture go; it can be connected again', async () => {
+test('close: peer, timers, failure count, playback, the picture and the sound go; it can be connected again', async () => {
   const old = await connected()
-  const { t, video, errors, states, status } = old
+  const { t, video, audio, errors, states, status } = old
   const stream = { id: 'stream' }
+  FakePeer.all[0].ontrack!({ track: { kind: 'audio' }, streams: [stream], receiver: {} })
   FakePeer.all[0].ontrack!({ track: { kind: 'video' }, streams: [stream], receiver: {} })
   await t.setPlaying(true)
   video.dispatch('canplaythrough')
@@ -241,6 +276,7 @@ test('close: peer, timers, failure count, playback and the picture go; it can be
   assert.equal(status(), 'disconnected')
   assert.equal(video.srcObject, null, 'the element is emptied: black')
   assert.equal(video.paused, true)
+  assert.deepEqual([audio.srcObject, audio.paused], [null, true], 'and silent')
   assert.deepEqual([states.at(-1)!.video.playable, states.at(-1)!.video.playing], [false, false])
   await tick(60_000)
   assert.equal(FakePeer.all.length, 1, 'nothing is requested while closed')
